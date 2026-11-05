@@ -14,21 +14,11 @@
             margin: 0;
             padding: 15px;
             user-select: none;
-            /* Кастомный МГЕ-курсор писюна для ПК-версии */
             cursor: url('data:image/svg+xml;utf8,<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32" style="font-size: 24px"><text y="24">🍆</text></svg>'), auto;
         }
-        h1 {
-            color: #ff9800;
-            margin-bottom: 5px;
-            font-size: 28px;
-            text-transform: uppercase;
-        }
-        .desc {
-            color: #bbb;
-            font-size: 14px;
-            margin-bottom: 20px;
-        }
-        /* Сетка 3x3 для норок */
+        h1 { color: #ff9800; margin-bottom: 5px; font-size: 28px; text-transform: uppercase; }
+        .desc { color: #bbb; font-size: 14px; margin-bottom: 8px; }
+        #timer { color: #aaa; font-size: 15px; min-height: 20px; }
         .grid {
             display: grid;
             grid-template-columns: repeat(3, 100px);
@@ -50,18 +40,9 @@
             overflow: hidden;
             border: 3px solid #2d1a18;
         }
-        .hole:active {
-            transform: scale(0.95);
-        }
-        .furry {
-            position: absolute;
-            bottom: -100%;
-            transition: bottom 0.1s ease-out;
-            cursor: pointer;
-        }
-        .furry.up {
-            bottom: 10px;
-        }
+        .hole:active { transform: scale(0.95); }
+        .furry { position: absolute; bottom: -100%; transition: bottom 0.1s ease-out; cursor: pointer; }
+        .furry.up { bottom: 10px; }
         .btn-claim {
             background: linear-gradient(45deg, #ff9800, #e65100);
             color: #fff;
@@ -77,16 +58,15 @@
             text-transform: uppercase;
             letter-spacing: 1px;
         }
-        .btn-claim:active {
-            transform: scale(0.98);
-            box-shadow: 0 2px 5px rgba(230, 81, 0, 0.4);
-        }
+        .btn-claim:active { transform: scale(0.98); box-shadow: 0 2px 5px rgba(230, 81, 0, 0.4); }
+        .btn-claim:disabled { background: #444; color: #888; box-shadow: none; }
     </style>
 </head>
 <body>
 
     <h1>Обьебоны: <span id="score">0</span> 👊</h1>
     <div class="desc">Бей фуррей писюном, браток! Жми на них со всей силы!</div>
+    <div id="timer">Загрузка...</div>
 
     <div class="grid">
         <div class="hole" onclick="hit(0)"><div class="furry">🦊</div></div>
@@ -100,61 +80,114 @@
         <div class="hole" onclick="hit(8)"><div class="furry">🦊</div></div>
     </div>
 
-    <button class="btn-claim" onclick="sendScore()">Забрать награду в бот</button>
+    <button class="btn-claim" id="claimBtn" onclick="sendScore()" disabled>Забрать награду</button>
 
     <script>
-        // Инициализация Telegram Web App контекста
-        Telegram.WebApp.ready();
-        Telegram.WebApp.expand(); // Разворачиваем окно на максимум
+        // !!! ЗАМЕНИ на адрес, который указан в WEBAPP_URL у бота (https, без слэша в конце)
+        const API = "https://REPLACE_ME";
 
-        let score = 0;
+        const tg = Telegram.WebApp;
+        tg.ready();
+        tg.expand();
+
+        const ROUND_SECONDS = 60;
+        const POINTS_PER_HIT = 20;   // для отображения; настоящие очки считает сервер
+
+        let hits = 0;
         let activeHole = -1;
-        let gameTimer;
+        let gameTimer = null;
+        let roundToken = null;
+        let playing = false;
+        let claimed = false;
         const furries = document.querySelectorAll('.furry');
+        const timerEl = document.getElementById('timer');
+        const claimBtn = document.getElementById('claimBtn');
+
+        async function api(path, payload) {
+            const r = await fetch(API + path, {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ initData: tg.initData, ...payload })
+            });
+            let j = {};
+            try { j = await r.json(); } catch (e) {}
+            if (!r.ok) throw new Error(j.error || "Ошибка соединения");
+            return j;
+        }
 
         function popOut() {
-            // Прячем старого фурри
-            if (activeHole !== -1) {
-                furries[activeHole].classList.remove('up');
-            }
+            if (!playing) return;
+            if (activeHole !== -1) furries[activeHole].classList.remove('up');
 
-            // Выбираем новую рандомную норку
             activeHole = Math.floor(Math.random() * 9);
             furries[activeHole].classList.add('up');
 
-            // Чем больше очков, тем быстрее они скрываются (минимальный порог 350мс)
-            let delay = Math.max(350, 1000 - (score * 4));
+            // Чем больше ударов, тем быстрее скрываются (минимум 350 мс)
+            const delay = Math.max(350, 1000 - (hits * POINTS_PER_HIT * 4));
             gameTimer = setTimeout(popOut, delay);
         }
 
         function hit(index) {
-            if (index === activeHole) {
-                // Вызываем мощную вибрацию телефона при успешном попадании писюном
-                if (Telegram.WebApp.HapticFeedback) {
-                    Telegram.WebApp.HapticFeedback.impactOccurred('heavy');
+            if (!playing || index !== activeHole) return;
+            if (tg.HapticFeedback) tg.HapticFeedback.impactOccurred('heavy');
+
+            hits += 1;
+            document.getElementById('score').innerText = hits * POINTS_PER_HIT;
+
+            furries[activeHole].classList.remove('up');
+            activeHole = -1;
+        }
+
+        function endRound() {
+            playing = false;
+            clearTimeout(gameTimer);
+            if (activeHole !== -1) furries[activeHole].classList.remove('up');
+            activeHole = -1;
+            timerEl.innerText = "⏱ Время вышло! Забирай награду.";
+            claimBtn.disabled = hits === 0;
+            if (hits === 0) timerEl.innerText = "⏱ Время вышло, а ты никого не ударил, сосунок.";
+        }
+
+        function startRound() {
+            playing = true;
+            claimBtn.disabled = false;
+            let left = ROUND_SECONDS;
+            timerEl.innerText = `⏱ ${left} c`;
+            const tick = setInterval(() => {
+                left -= 1;
+                if (left <= 0) {
+                    clearInterval(tick);
+                    endRound();
+                } else {
+                    timerEl.innerText = `⏱ ${left} c`;
                 }
-                
-                score += 20; // +20 обьебонов за каждый точный удар
-                document.getElementById('score').innerText = score;
-                
-                // Прячем фурри сразу после удара
-                furries[activeHole].classList.remove('up');
-                activeHole = -1;
+            }, 1000);
+            popOut();
+        }
+
+        async function sendScore() {
+            if (claimed) return;
+            if (hits <= 0) {
+                tg.showAlert("Ты никого не ударил, сосунок! Иди тренируйся.");
+                return;
+            }
+            claimed = true;
+            claimBtn.disabled = true;
+            playing = false;
+            clearTimeout(gameTimer);
+            try {
+                const r = await api("/api/whack/claim", { token: roundToken, hits });
+                document.getElementById('score').innerText = r.earned;
+                tg.showAlert(`🍆 Ты заработал ${r.earned} 👊! Баланс: ${r.balance}`, () => tg.close());
+            } catch (e) {
+                tg.showAlert("❌ " + e.message, () => tg.close());
             }
         }
 
-        function sendScore() {
-            if (score > 0) {
-                // Упаковываем очки в JSON и пуляем обратно в наш Python бот
-                const data = JSON.stringify({ score: score });
-                Telegram.WebApp.sendData(data);
-            } else {
-                Telegram.WebApp.showAlert("Ты никого не ударил, сосунок! Иди тренируйся.");
-            }
-        }
-
-        // Запуск игрового цикла
-        popOut();
+        // Раунд начинается только после ответа сервера
+        api("/api/whack/start", {})
+            .then(j => { roundToken = j.token; startRound(); })
+            .catch(e => { timerEl.innerText = "❌ " + e.message; });
     </script>
 </body>
 </html>
